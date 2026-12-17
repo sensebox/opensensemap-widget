@@ -1,19 +1,20 @@
-/* global d3, MG*/
-import 'babel-polyfill';
-import 'whatwg-fetch';
-
-('use strict');
+/* global MG, WIDGET_BASE_URL */
+import {
+  formatDay,
+  formatNumber,
+  formatTimeAgo,
+  t,
+  translateElements
+} from './i18n.js';
 
 const widget = document.querySelector('[data-sensebox-id]');
 const { senseboxId, initialTab } = widget.dataset;
 let selectedTab;
 
-const WIDGET_BASE_URL = '$_ADDRESS';
+const HISTORY_LENGTH = 5;
 const REFRESH_INTERVAL = 150000; // 2.5 minutes
 const API_BASE_URL = `https://api.opensensemap.org/boxes/${senseboxId}`;
 const DEPS_BASE_URL = 'https://unpkg.com/';
-
-const userLang = navigator.language || navigator.userLanguage;
 
 const currentIntervals = {};
 const clearCurrentInterval = function clearCurrentInterval(target) {
@@ -38,57 +39,41 @@ const getWidgetHTML = function getWidgetHTML() {
 };
 
 const initSensorArea = function initSensorArea() {
-  fetchBox().then(sensorData => {
-    const sensors = sensorData.sensors;
-    if (
-      document.querySelector('.widget-list[data-tab="sensors"]').innerHTML ===
-      ''
-    ) {
-      createSensorDivs(sensors);
-    }
-  });
+  fetchBox()
+    .then(renderSensors)
+    .catch(err => showError('sensor-entries', err));
 };
 
 const appendTitle = function appendTitle(title) {
   const titleArea = document.querySelector('#titlearea');
-  const titleTooltip = document.querySelector('.titletooltip');
-  titleTooltip.innerHTML = title;
-  titleArea.style.fontSize = setTitleFontSize(title);
-  if (title.length > 30) {
-    title = shortenTitle(title);
-  }
-  titleArea.innerHTML = title;
-};
-
-const setTitleFontSize = function setTitleFontSize(title) {
-  const widgetHeight = document.querySelector('.widget-wrapper').offsetHeight;
-  if (widgetHeight >= 300) {
-    if (title.length > 15) {
-      return '16px';
-    }
-
-    return '25px';
-  }
-  if (title.length > 15) {
-    return '12px';
-  }
-
-  return '15px';
-};
-
-const shortenTitle = function shortenTitle(title) {
-  return `${title.substring(0, 27)}...`;
+  titleArea.textContent = title;
+  titleArea.title = title;
 };
 
 const appendDescription = function appendDescription(description) {
-  const tooltip = document.querySelector('.tooltip');
-  tooltip.innerHTML = description
-    ? `<p>${description}</p>`
-    : '<p>Keine Beschreibung verfügbar.</p>';
+  document.querySelector('.info-popover').textContent =
+    description || t('noDescription');
+};
+
+const showMessage = function showMessage(elementID, text) {
+  const message = document.createElement('p');
+  message.className = 'widget-message';
+  message.textContent = text;
+  document.getElementById(elementID).replaceChildren(message);
+};
+
+const showError = function showError(elementID, err) {
+  console.log(err);
+  if (err.status === 404) {
+    appendTitle(t('notFound'));
+    showMessage(elementID, t('notFoundDetails'));
+  } else {
+    showMessage(elementID, `${t('error')} ${err.message}`);
+  }
 };
 
 const fetchBox = function fetchBox() {
-  return fetchJSON(API_BASE_URL).then(function(box) {
+  return fetchJSON(API_BASE_URL).then(function (box) {
     appendTitle(box.name);
     appendDescription(box.description);
 
@@ -103,107 +88,125 @@ const fetchJSON = function fetchJSON(url) {
     return Promise.resolve(fetchJSONCache[url].json);
   }
 
-  return fetch(url).then(res => res.json()).then(json => {
-    fetchJSONCache[url] = {
-      ts: Date.now(),
-      json
-    };
+  return fetch(url)
+    .then(res => {
+      if (!res.ok) {
+        throw Object.assign(new Error(`HTTP ${res.status}`), {
+          status: res.status
+        });
+      }
 
-    return json;
+      return res.json();
+    })
+    .then(json => {
+      fetchJSONCache[url] = {
+        ts: Date.now(),
+        json
+      };
+
+      return json;
+    });
+};
+
+// The API returns timestamps like '2026-12-17 11:39:03.122+00', which not every
+// browser can parse. Convert them to ISO 8601 first.
+const parseMeasurementTime = function parseMeasurementTime(time) {
+  return new Date(time.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00'));
+};
+
+const fetchMeasurements = function fetchMeasurements(sensorID) {
+  return fetchJSON(`${API_BASE_URL}/data/${sensorID}`).then(measurements =>
+    measurements.map(({ time, value }) => ({
+      createdAt: parseMeasurementTime(time),
+      value
+    }))
+  );
+};
+
+const createElement = function createElement(tag, className, ...children) {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.append(...children);
+
+  return element;
+};
+
+const createValue = function createValue(value, unit) {
+  return createElement(
+    'span',
+    'reading-value',
+    formatNumber(value),
+    createElement('span', 'reading-unit', unit)
+  );
+};
+
+const createReading = function createReading(label, value, unit) {
+  return createElement('li', 'reading', label, createValue(value, unit));
+};
+
+const renderSensors = function renderSensors({ sensors }) {
+  const entries = sensors.map(({ title, unit, lastMeasurement }) => {
+    const time = lastMeasurement
+      ? formatTimeAgo(new Date(lastMeasurement.createdAt))
+      : t('noData');
+    const label = createElement(
+      'div',
+      'reading-label',
+      title,
+      createElement('span', 'reading-time', time)
+    );
+
+    return lastMeasurement
+      ? createReading(label, lastMeasurement.value, unit)
+      : createElement('li', 'reading', label);
   });
-};
-
-const createSensorDivs = function createSensorDivs(sensors) {
-  const sensorTab = document.querySelector('.widget-list[data-tab="sensors"]');
-  for (const sensor of sensors) {
-    const newDiv = document.createElement('div');
-    newDiv.className = 'innerDiv';
-    newDiv.id = `widget-sensor-${sensor._id}`;
-    fillDiv(newDiv, sensor);
-    sensorTab.appendChild(newDiv);
-  }
-};
-
-const fillDiv = function fillDiv(element, data) {
-  if (data.lastMeasurement) {
-    element.innerHTML = `<h3>${data.title}: <span>${formatDates(new Date(data.lastMeasurement.createdAt))}</span></h3><p><span class="sensorValue">${data.lastMeasurement.value} ${data.unit}</span></p>`;
-  } else {
-    element.innerHTML = `<h3>${data.title}: </h3><p>Keine Daten verfügbar...</p>`;
-  }
-};
-
-const updateSensorValues = function updateSensorValues(sensorData) {
-  for (const sensor of sensorData.sensors) {
-    const requiredID = `widget-sensor-${sensor._id}`;
-    fillDiv(document.getElementById(requiredID), sensor);
-  }
+  document.getElementById('sensor-entries').replaceChildren(...entries);
 };
 
 //Der folgende Code wird nur initiiert, wenn der "History"-Button im Widget angeklickt wird.
 
 const initHistoryArea = function initHistoryArea() {
   fetchBox()
-    .then(sensorData => {
-      const select = document.getElementById('currentsensorhistory');
-      if (select.innerHTML === '') {
-        const sensors = sensorData.sensors;
-        createAndInsertOptions(sensors, select);
-      }
-      if (document.getElementById('history-entries').innerHTML === '') {
-        //Für den Fall, dass man zum Tab zurückkehrt, nachdem man ihn schon einmal aufgerufen hat
-        insertOldEntries(sensorData);
-      }
+    .then(box => {
+      fillSensorSelect('currentsensorhistory', box.sensors);
+
+      return renderHistory(box);
     })
-    .catch(err => {
-      console.log(err);
-      document.getElementById(
-        'history-entries'
-      ).innerHTML = `Es ist ein Fehler aufgetreten: ${err}`;
-    });
+    .catch(err => showError('history-entries', err));
 };
 
-const createAndInsertOptions = function createAndInsertOptions(
-  optionArray,
-  select
-) {
-  for (const option of optionArray) {
-    const newOption = document.createElement('option');
-    const currentOption = option;
-    newOption.value = currentOption._id;
-    newOption.innerHTML = currentOption.title;
-    select.appendChild(newOption);
+const fillSensorSelect = function fillSensorSelect(elementID, sensors) {
+  const select = document.getElementById(elementID);
+  if (select.options.length === 0) {
+    select.append(...sensors.map(({ title, _id }) => new Option(title, _id)));
   }
 };
 
-const insertOldEntries = function insertOldEntries(sensorObject) {
-  document.getElementById('history-entries').innerHTML = '';
+const renderHistory = function renderHistory({ sensors }) {
   const sensorID = getSelectedValue('currentsensorhistory');
-  const currentSensor = searchSensorinArray(sensorID, sensorObject.sensors);
+  const { unit } = searchSensorinArray(sensorID, sensors);
 
-  return fetchJSON(`${API_BASE_URL}/data/${sensorID}`)
-    .then(measurements => {
-      if (measurements.length !== 0) {
-        let i = 4;
-        while (i >= 0) {
-          if (measurements[i])
-            addHistoryEntry(
-              formatDates(new Date(measurements[i].createdAt)),
-              measurements[i].value,
-              currentSensor.unit
-            );
-          i--;
-        }
-      } else {
-        document.getElementById('history-entries').innerHTML =
-          '<p>Leider gibt es hierfür keine aktuellen Messwerte.</p>';
-      }
-    })
-    .catch(err => {
-      console.log(err);
-      document.getElementById(
-        'history-entries'
-      ).innerHTML = `<p>Ein Fehler ist aufgetreten: ${err}</p>`;
-    });
+  return fetchMeasurements(sensorID).then(measurements => {
+    // Another sensor was selected in the meantime
+    if (sensorID !== getSelectedValue('currentsensorhistory')) return;
+
+    if (measurements.length === 0) {
+      showMessage('history-entries', t('noMeasurements'));
+
+      return;
+    }
+
+    const entries = measurements
+      .slice(0, HISTORY_LENGTH)
+      .map(({ createdAt, value }) =>
+        createReading(
+          createElement('span', 'reading-label', formatTimeAgo(createdAt)),
+          value,
+          unit
+        )
+      );
+    document.getElementById('history-entries').replaceChildren(...entries);
+  });
 };
 
 const getSelectedValue = function getSelectedValue(elementID) {
@@ -216,180 +219,99 @@ const searchSensorinArray = function searchSensorinArray(id, arr) {
   return arr.find(s => s._id === id);
 };
 
-const addHistoryEntry = function addHistoryEntry(date, value, unit) {
-  const newDiv = document.createElement('div');
-  newDiv.className = 'innerDiv-history';
-  newDiv.innerHTML = `<p><i>${date}</i>: <b>${value}${unit}</b></p>`;
-  const historyEntries = document.getElementById('history-entries');
-  historyEntries.insertBefore(newDiv, historyEntries.firstChild);
-};
-
-const timespanTranslations = {
-  'de-DE': {
-    prefix: 'vor',
-    s: 'Sekunden',
-    min: 'Minuten',
-    h: 'Stunden',
-    d: 'Tagen',
-    m: 'Monaten',
-    y: 'Jahren'
-  },
-  default: {
-    suffix: 'ago',
-    s: 'seconds',
-    min: 'minutes',
-    h: 'hours',
-    d: 'days',
-    m: 'months',
-    y: 'years'
-  }
-};
-
-const getTimespanTranslation = function getTimespanTranslation(key, timespan) {
-  let strings = timespanTranslations[userLang];
-  if (!strings) {
-    strings = timespanTranslations.default;
-  }
-
-  if (strings.suffix) {
-    return `${timespan} ${strings[key]} ${strings.suffix}`;
-  }
-
-  return `${strings.prefix} ${timespan} ${strings[key]}`;
-};
-
-const formatDates = function formatDates(date) {
-  const seconds = Math.floor((new Date() - date) / 1000);
-
-  let interval = Math.floor(seconds / 31536000);
-  if (interval > 1) {
-    return getTimespanTranslation('y', interval);
-  }
-
-  interval = Math.floor(seconds / 2592000);
-  if (interval > 1) {
-    return getTimespanTranslation('m', interval);
-  }
-
-  interval = Math.floor(seconds / 86400);
-  if (interval > 1) {
-    return getTimespanTranslation('d', interval);
-  }
-
-  interval = Math.floor(seconds / 3600);
-  if (interval > 1) {
-    return getTimespanTranslation('h', interval);
-  }
-
-  interval = Math.floor(seconds / 60);
-  if (interval > 1) {
-    return getTimespanTranslation('min', interval);
-  }
-
-  return getTimespanTranslation('s', Math.floor(seconds));
-};
-
-const updateHistory = function updateHistory(sensorData) {
-  const sensorID = getSelectedValue('currentsensorhistory');
-  const currentSensor = searchSensorinArray(sensorID, sensorData.sensors);
-  if (currentSensor.lastMeasurement) {
-    const parsedDate = formatDates(
-      new Date(currentSensor.lastMeasurement.createdAt)
-    );
-    const firstChild = document.getElementById('history-entries').firstChild;
-    if (
-      !firstChild ||
-      firstChild === null ||
-      !firstChild.innerHTML.startsWith(`<p><i>${parsedDate}`)
-    ) {
-      if (
-        firstChild &&
-        firstChild !== null &&
-        firstChild.innerHTML.startsWith('Leider')
-      )
-        firstChild.innerHTML = '';
-      addHistoryEntry(
-        parsedDate,
-        currentSensor.lastMeasurement.value,
-        currentSensor.unit
-      );
-    }
-  }
-};
-
 //Diese Funktionen werden aufgerufen, wenn der Graphen-Tab angeklickt wird.
 
-const initGraphArea = function initGraphArea() {
-  Promise.all([
-    fetchBox(),
-    insertStylesheetWithOnloadListener(
-      `${DEPS_BASE_URL}metrics-graphics@2.11.0/dist/metricsgraphics.css`
-    ),
-    loadJSsync(['d3@4.13.0', 'metrics-graphics@2.11.0'])
-  ])
-    .then(results => {
-      const [sensorData] = results;
-      const select = document.getElementById('currentsensorgraph');
-      if (select.innerHTML === '') {
-        const sensors = sensorData.sensors;
-        createAndInsertOptions(sensors, select);
-      }
-      if (document.getElementById('graph-target').innerHTML === '') {
-        drawGraph(sensorData);
-      }
-    })
-    .catch(err => {
-      document.querySelector(
-        '#graph-target'
-      ).innerHTML = `Ein Fehler ist aufgetreten: ${err}`;
-    });
+// metrics-graphics always labels the days on the x axis in English ('Dec 16')
+const translateGraphDates = function translateGraphDates() {
+  const originalTimeFormat = MG.time_format;
+  MG.time_format = (utc, specifier) =>
+    specifier === '%b %d' ? formatDay : originalTimeFormat(utc, specifier);
 };
 
-const drawGraph = function drawGraph(sensorObject) {
-  const graphArea = document.getElementById('graph-target');
-  graphArea.innerHTML = '';
-  const selectedSensor = document.getElementById('currentsensorgraph');
-  const sensorID = selectedSensor.options[selectedSensor.selectedIndex].value;
-  const currentSensor = searchSensorinArray(sensorID, sensorObject.sensors);
-  const url = `${API_BASE_URL}/data/${sensorID}`;
-  d3.json(url, function(err, data) {
-    if (err || !data || data === null) {
-      document.querySelector(
-        '#graph-target'
-      ).innerHTML = `Ein Fehler ist aufgetreten: ${err}`;
+let graphDependencies;
+const loadGraphDependencies = function loadGraphDependencies() {
+  graphDependencies ??= Promise.all([
+    insertStylesheetWithOnloadListener(
+      `${DEPS_BASE_URL}metrics-graphics@2.15.6/dist/metricsgraphics.css`
+    ),
+    loadJSsync(['d3@4.13.0', 'metrics-graphics@2.15.6']).then(
+      translateGraphDates
+    )
+  ]);
+
+  return graphDependencies;
+};
+
+const showGraphError = function showGraphError(err) {
+  document.getElementById('graph-readout').replaceChildren();
+  showError('graph-target', err);
+};
+
+const initGraphArea = function initGraphArea() {
+  Promise.all([fetchBox(), loadGraphDependencies()])
+    .then(([box]) => {
+      fillSensorSelect('currentsensorgraph', box.sensors);
+
+      return drawGraph(box);
+    })
+    .catch(err => showGraphError(err));
+};
+
+const drawGraph = function drawGraph({ sensors }) {
+  const sensorID = getSelectedValue('currentsensorgraph');
+  const { unit } = searchSensorinArray(sensorID, sensors);
+
+  return fetchMeasurements(sensorID).then(measurements => {
+    // Another sensor or tab was selected in the meantime
+    if (
+      selectedTab !== 'graph' ||
+      sensorID !== getSelectedValue('currentsensorgraph')
+    ) {
+      return;
     }
-    data = reduceAmountOfDrawnData(data);
-    if (data.length !== 0) {
-      data = MG.convert.date(
-        data,
-        'createdAt',
-        d3.utcParse('%Y-%m-%dT%H:%M:%S.%L%Z')
+
+    const readout = document.getElementById('graph-readout');
+    readout.replaceChildren();
+
+    const data = reduceAmountOfDrawnData(measurements);
+    if (data.length === 0) {
+      showMessage('graph-target', t('noMeasurements'));
+
+      return;
+    }
+
+    const showReadout = function showReadout({ createdAt, value }) {
+      readout.replaceChildren(
+        createElement('span', 'reading-label', formatTimeAgo(createdAt)),
+        createValue(value, unit)
       );
-      MG.data_graphic({
-        data: data,
-        full_width: true,
-        full_height: true,
-        right: 40,
-        target: '#graph-target',
-        area: false,
-        backgroundColor: '#8C001A',
-        title: `${currentSensor.title} in ${currentSensor.unit}`,
-        xax_count: 3,
-        color: '#4EAF47',
-        x_accessor: 'createdAt',
-        y_accessor: 'value',
-        max_y: setMaxGraphValue(data),
-        min_y: setMinGraphValue(data),
-        mouseover: function(d) {
-          const formattedDate = formatDates(new Date(d.createdAt));
-          const measurement = `${formattedDate} -> ${d.value} ${currentSensor.unit}`;
-          d3.select('#graph-target svg .mg-active-datapoint').text(measurement);
-        }
-      });
-    } else {
-      graphArea.innerHTML =
-        '<p>Leider gibt es hierfür keine aktuellen Messwerte.</p>';
-    }
+    };
+
+    // Has to happen before drawing, because it takes space from the graph
+    showReadout(measurements[0]);
+    document.getElementById('graph-target').replaceChildren();
+    MG.data_graphic({
+      data,
+      full_width: true,
+      full_height: true,
+      top: 12,
+      right: 12,
+      left: 44,
+      bottom: 40,
+      buffer: 0,
+      target: '#graph-target',
+      area: false,
+      xax_count: 3,
+      yax_format: formatNumber,
+      color: '#4EAF47',
+      x_accessor: 'createdAt',
+      y_accessor: 'value',
+      max_y: setMaxGraphValue(data),
+      min_y: setMinGraphValue(data),
+      mouseover: showReadout,
+      // Show the latest value as long as nothing is hovered
+      mouseout: () => showReadout(measurements[0])
+    });
   });
 };
 
@@ -415,79 +337,37 @@ const setMinGraphValue = function setMinGraphValue(data) {
   return minimum < 0 ? minimum * 1.2 : minimum - minimum * 0.2;
 };
 
-const adjustMarginTopWithParentHeight = function adjustMarginTopWithParentHeight(
-  parent,
-  child,
-  margin
-) {
-  const elementHeight = parent.offsetHeight;
-  if (margin.top) child.style.marginTop = `${margin.top * elementHeight}px`;
-  if (margin.bottom)
-    child.style.marginBottom = `${margin.bottom * elementHeight}px`;
-};
-
-const adjustPaddingTopWithParentHeight = function adjustPaddingTopWithParentHeight(
-  parent,
-  child,
-  padding
-) {
-  const elementHeight = parent.offsetHeight;
-  if (padding.top) child.style.paddingTop = `${padding.top * elementHeight}px`;
-  if (padding.bottom)
-    child.style.paddingBottom = `${padding.bottom * elementHeight}px`;
-};
-
-const insertStylesheetWithOnloadListener = function insertStylesheetWithOnloadListener(
-  url
-) {
-  return new Promise(resolve => {
-    const style = document.createElement('style');
-    style.textContent = `@import "${url}"`;
-    document.head.appendChild(style);
-    const onload = setInterval(function() {
-      try {
-        style.sheet.cssRules;
-        clearInterval(onload);
-        resolve();
-      } catch (e) {
-        /*eslint-disable no-empty */
-        /*eslint-enable no-empty */
-      }
-    }, 10);
-  });
-};
-
-const applyStylesToWidgetWithJS = function applyStylesToWidgetWithJS() {
-  for (const widget of document.querySelectorAll('.widget-list[data-tab]')) {
-    adjustMarginTopWithParentHeight(document.querySelector('.widget'), widget, {
-      top: 0.12
+const insertStylesheetWithOnloadListener =
+  function insertStylesheetWithOnloadListener(url) {
+    return new Promise(resolve => {
+      const style = document.createElement('style');
+      style.textContent = `@import "${url}"`;
+      document.head.appendChild(style);
+      const onload = setInterval(function () {
+        try {
+          style.sheet.cssRules;
+          clearInterval(onload);
+          resolve();
+        } catch {
+          // stylesheet is not loaded yet
+        }
+      }, 10);
     });
-  }
-  adjustPaddingTopWithParentHeight(
-    document.querySelector('.widget-header'),
-    document.querySelector('.widget-header img'),
-    {
-      top: 0.1,
-      bottom: 0.1
-    }
-  );
-  setFooterLinkHref();
-  setFooterFontSize();
-};
+  };
 
 const loadJSsync = function loadJSsync(urls) {
   const head = document.head || document.getElementsByTagName('head')[0];
   let currIndex = 0;
 
-  return new Promise(function(resolve) {
-    const next = function() {
+  return new Promise(function (resolve) {
+    const next = function () {
       const scr = document.createElement('script');
 
       scr.src = `${DEPS_BASE_URL}${urls[currIndex]}`;
       scr.async = false;
       currIndex = currIndex + 1;
 
-      scr.addEventListener('load', function() {
+      scr.addEventListener('load', function () {
         if (currIndex !== urls.length) {
           return next();
         }
@@ -522,20 +402,15 @@ const setFooterLinkHref = function setFooterLinkHref() {
   footerLink.href = `https://opensensemap.org/explore/${senseboxId}`;
 };
 
-const setFooterFontSize = function setFooterFontSize() {
-  document.querySelector(
-    '.widget-footer'
-  ).style.fontSize = document.querySelector('.widget').offsetHeight >= 400
-    ? '14px'
-    : '11px';
-};
-
 const toggleTab = function toggleTab({ target }) {
   const { tabId } = target.dataset;
-  const tab = document.querySelector(`.widget-list[data-tab="${tabId}"]`);
+  const tab = document.querySelector(`.widget-panel[data-tab="${tabId}"]`);
 
   for (const elem of document.querySelectorAll('.selected-tab')) {
     elem.classList.remove('selected-tab');
+  }
+  for (const elem of document.querySelectorAll('.widget-tab')) {
+    elem.setAttribute('aria-selected', String(elem === target));
   }
 
   tab.classList.add('selected-tab');
@@ -565,11 +440,15 @@ const initTabs = function initTabs() {
 };
 
 const changeSensorHistory = function changeSensorHistory() {
-  fetchBox().then(insertOldEntries);
+  fetchBox()
+    .then(renderHistory)
+    .catch(err => showError('history-entries', err));
 };
 
 const changeSensorGraph = function changeSensorGraph() {
-  fetchBox().then(drawGraph);
+  fetchBox()
+    .then(drawGraph)
+    .catch(err => showGraphError(err));
 };
 
 const initSelectChangeListener = function initSelectChangeListener() {
@@ -589,7 +468,8 @@ Promise.all([
     const [content] = results;
     widget.innerHTML = content;
 
-    applyStylesToWidgetWithJS();
+    translateElements(widget);
+    setFooterLinkHref();
     initTabs();
     initSelectChangeListener();
     toggleTab({
@@ -597,15 +477,18 @@ Promise.all([
     });
 
     startInterval('datarefresh', () => {
-      fetchBox().then(box => {
-        if (selectedTab === 'history') updateHistory(box);
-        else if (selectedTab === 'sensors') updateSensorValues(box);
-      });
+      // Keep showing the previous values if a refresh fails
+      fetchBox()
+        .then(box => {
+          if (selectedTab === 'history') return renderHistory(box);
+          if (selectedTab === 'sensors') renderSensors(box);
+
+          return undefined;
+        })
+        .catch(err => console.log(err));
     });
   })
   .catch(err => {
     console.log(err);
-    document.querySelector(
-      '.widget'
-    ).innerHTML = `Es ist ein Fehler aufgetreten: ${err}`;
+    widget.textContent = `${t('error')} ${err.message}`;
   });

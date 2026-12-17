@@ -1,4 +1,4 @@
-# openSenseMap-Widget [![Build Status](https://travis-ci.org/sensebox/opensensemap-widget.svg?branch=master)](https://travis-ci.org/sensebox/opensensemap-widget)
+# openSenseMap-Widget [![Build and deploy](https://github.com/sensebox/opensensemap-widget/actions/workflows/deploy.yml/badge.svg?branch=master)](https://github.com/sensebox/opensensemap-widget/actions/workflows/deploy.yml)
 
 This repository contains an embeddable widget for displaying [openSenseMap/senseBox](https://opensensemap.org) data.
 
@@ -24,6 +24,8 @@ Replace the `YOUR-SENSEBOX-OD` in the `src` attribute with the senseBox Id from 
 ></iframe>
 ```
 You can play around with the `height` and `width` attributes.
+
+The widget is shown in German or English, depending on the browser language of the visitor. Other languages fall back to English; translations can be added in [app/i18n.js](app/i18n.js).
 
 ## Example
 [https://sensebox.de/opensensemap-widget/](https://sensebox.de/opensensemap-widget/)
@@ -53,6 +55,10 @@ Ein Beispiel, wie das Widget in der Praxis aussieht, kann man [hier](https://sen
 
 
 ## Contribution
-For local development run: `npm run watch`
+Requires Node.js 24 or newer (`nvm use` picks up the version from `.nvmrc`) and [Yarn 1](https://classic.yarnpkg.com/). Install the dependencies with `yarn install`.
+
+For local development run: `npm run watch` and open http://localhost:8000/
 
 To build the production version run: `npm run build`
+
+Every push to `master` is built and deployed to GitHub Pages by the [GitHub Actions workflow](.github/workflows/deploy.yml). This requires the Pages source in the repository settings to be set to "GitHub Actions".
