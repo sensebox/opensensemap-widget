@@ -1,4 +1,4 @@
-# openSenseMap-Widget [![Build and deploy](https://github.com/sensebox/opensensemap-widget/actions/workflows/deploy.yml/badge.svg?branch=master)](https://github.com/sensebox/opensensemap-widget/actions/workflows/deploy.yml)
+# openSenseMap-Widget [![Build and deploy](https://github.com/sensebox/opensensemap-widget/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/sensebox/opensensemap-widget/actions/workflows/deploy.yml)
 
 This repository contains an embeddable widget for displaying [openSenseMap/senseBox](https://opensensemap.org) data.
 
@@ -61,4 +61,4 @@ For local development run: `npm run watch` and open http://localhost:8000/
 
 To build the production version run: `npm run build`
 
-Every push to `master` is built and deployed to GitHub Pages by the [GitHub Actions workflow](.github/workflows/deploy.yml). This requires the Pages source in the repository settings to be set to "GitHub Actions".
+Every push to `main` is built and deployed to GitHub Pages by the [GitHub Actions workflow](.github/workflows/deploy.yml). This requires the Pages source in the repository settings to be set to "GitHub Actions".
