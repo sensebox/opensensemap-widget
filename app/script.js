@@ -1,14 +1,9 @@
-/* global d3, MG*/
-import 'babel-polyfill';
-import 'whatwg-fetch';
-
-('use strict');
+/* global d3, MG, WIDGET_BASE_URL */
 
 const widget = document.querySelector('[data-sensebox-id]');
 const { senseboxId, initialTab } = widget.dataset;
 let selectedTab;
 
-const WIDGET_BASE_URL = '$_ADDRESS';
 const REFRESH_INTERVAL = 150000; // 2.5 minutes
 const API_BASE_URL = `https://api.opensensemap.org/boxes/${senseboxId}`;
 const DEPS_BASE_URL = 'https://unpkg.com/';
@@ -88,7 +83,7 @@ const appendDescription = function appendDescription(description) {
 };
 
 const fetchBox = function fetchBox() {
-  return fetchJSON(API_BASE_URL).then(function(box) {
+  return fetchJSON(API_BASE_URL).then(function (box) {
     appendTitle(box.name);
     appendDescription(box.description);
 
@@ -103,14 +98,31 @@ const fetchJSON = function fetchJSON(url) {
     return Promise.resolve(fetchJSONCache[url].json);
   }
 
-  return fetch(url).then(res => res.json()).then(json => {
-    fetchJSONCache[url] = {
-      ts: Date.now(),
-      json
-    };
+  return fetch(url)
+    .then(res => res.json())
+    .then(json => {
+      fetchJSONCache[url] = {
+        ts: Date.now(),
+        json
+      };
 
-    return json;
-  });
+      return json;
+    });
+};
+
+// The API returns timestamps like '2026-12-17 11:39:03.122+00', which not every
+// browser can parse. Convert them to ISO 8601 first.
+const parseMeasurementTime = function parseMeasurementTime(time) {
+  return new Date(time.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00'));
+};
+
+const fetchMeasurements = function fetchMeasurements(sensorID) {
+  return fetchJSON(`${API_BASE_URL}/data/${sensorID}`).then(measurements =>
+    measurements.map(({ time, value }) => ({
+      createdAt: parseMeasurementTime(time),
+      value
+    }))
+  );
 };
 
 const createSensorDivs = function createSensorDivs(sensors) {
@@ -156,9 +168,8 @@ const initHistoryArea = function initHistoryArea() {
     })
     .catch(err => {
       console.log(err);
-      document.getElementById(
-        'history-entries'
-      ).innerHTML = `Es ist ein Fehler aufgetreten: ${err}`;
+      document.getElementById('history-entries').innerHTML =
+        `Es ist ein Fehler aufgetreten: ${err}`;
     });
 };
 
@@ -180,14 +191,14 @@ const insertOldEntries = function insertOldEntries(sensorObject) {
   const sensorID = getSelectedValue('currentsensorhistory');
   const currentSensor = searchSensorinArray(sensorID, sensorObject.sensors);
 
-  return fetchJSON(`${API_BASE_URL}/data/${sensorID}`)
+  return fetchMeasurements(sensorID)
     .then(measurements => {
       if (measurements.length !== 0) {
         let i = 4;
         while (i >= 0) {
           if (measurements[i])
             addHistoryEntry(
-              formatDates(new Date(measurements[i].createdAt)),
+              formatDates(measurements[i].createdAt),
               measurements[i].value,
               currentSensor.unit
             );
@@ -200,9 +211,8 @@ const insertOldEntries = function insertOldEntries(sensorObject) {
     })
     .catch(err => {
       console.log(err);
-      document.getElementById(
-        'history-entries'
-      ).innerHTML = `<p>Ein Fehler ist aufgetreten: ${err}</p>`;
+      document.getElementById('history-entries').innerHTML =
+        `<p>Ein Fehler ist aufgetreten: ${err}</p>`;
     });
 };
 
@@ -323,9 +333,9 @@ const initGraphArea = function initGraphArea() {
   Promise.all([
     fetchBox(),
     insertStylesheetWithOnloadListener(
-      `${DEPS_BASE_URL}metrics-graphics@2.11.0/dist/metricsgraphics.css`
+      `${DEPS_BASE_URL}metrics-graphics@2.15.6/dist/metricsgraphics.css`
     ),
-    loadJSsync(['d3@4.13.0', 'metrics-graphics@2.11.0'])
+    loadJSsync(['d3@4.13.0', 'metrics-graphics@2.15.6'])
   ])
     .then(results => {
       const [sensorData] = results;
@@ -339,9 +349,8 @@ const initGraphArea = function initGraphArea() {
       }
     })
     .catch(err => {
-      document.querySelector(
-        '#graph-target'
-      ).innerHTML = `Ein Fehler ist aufgetreten: ${err}`;
+      document.querySelector('#graph-target').innerHTML =
+        `Ein Fehler ist aufgetreten: ${err}`;
     });
 };
 
@@ -351,46 +360,42 @@ const drawGraph = function drawGraph(sensorObject) {
   const selectedSensor = document.getElementById('currentsensorgraph');
   const sensorID = selectedSensor.options[selectedSensor.selectedIndex].value;
   const currentSensor = searchSensorinArray(sensorID, sensorObject.sensors);
-  const url = `${API_BASE_URL}/data/${sensorID}`;
-  d3.json(url, function(err, data) {
-    if (err || !data || data === null) {
-      document.querySelector(
-        '#graph-target'
-      ).innerHTML = `Ein Fehler ist aufgetreten: ${err}`;
-    }
-    data = reduceAmountOfDrawnData(data);
-    if (data.length !== 0) {
-      data = MG.convert.date(
-        data,
-        'createdAt',
-        d3.utcParse('%Y-%m-%dT%H:%M:%S.%L%Z')
-      );
-      MG.data_graphic({
-        data: data,
-        full_width: true,
-        full_height: true,
-        right: 40,
-        target: '#graph-target',
-        area: false,
-        backgroundColor: '#8C001A',
-        title: `${currentSensor.title} in ${currentSensor.unit}`,
-        xax_count: 3,
-        color: '#4EAF47',
-        x_accessor: 'createdAt',
-        y_accessor: 'value',
-        max_y: setMaxGraphValue(data),
-        min_y: setMinGraphValue(data),
-        mouseover: function(d) {
-          const formattedDate = formatDates(new Date(d.createdAt));
-          const measurement = `${formattedDate} -> ${d.value} ${currentSensor.unit}`;
-          d3.select('#graph-target svg .mg-active-datapoint').text(measurement);
-        }
-      });
-    } else {
-      graphArea.innerHTML =
-        '<p>Leider gibt es hierfür keine aktuellen Messwerte.</p>';
-    }
-  });
+  fetchMeasurements(sensorID)
+    .then(measurements => {
+      const data = reduceAmountOfDrawnData(measurements);
+      if (data.length !== 0) {
+        MG.data_graphic({
+          data: data,
+          full_width: true,
+          full_height: true,
+          right: 40,
+          target: '#graph-target',
+          area: false,
+          backgroundColor: '#8C001A',
+          title: `${currentSensor.title} in ${currentSensor.unit}`,
+          xax_count: 3,
+          color: '#4EAF47',
+          x_accessor: 'createdAt',
+          y_accessor: 'value',
+          max_y: setMaxGraphValue(data),
+          min_y: setMinGraphValue(data),
+          mouseover: function (d) {
+            const formattedDate = formatDates(d.createdAt);
+            const measurement = `${formattedDate} -> ${d.value} ${currentSensor.unit}`;
+            d3.select('#graph-target svg .mg-active-datapoint').text(
+              measurement
+            );
+          }
+        });
+      } else {
+        graphArea.innerHTML =
+          '<p>Leider gibt es hierfür keine aktuellen Messwerte.</p>';
+      }
+    })
+    .catch(err => {
+      console.log(err);
+      graphArea.innerHTML = `Ein Fehler ist aufgetreten: ${err}`;
+    });
 };
 
 const setMaxGraphValue = function setMaxGraphValue(data) {
@@ -415,47 +420,40 @@ const setMinGraphValue = function setMinGraphValue(data) {
   return minimum < 0 ? minimum * 1.2 : minimum - minimum * 0.2;
 };
 
-const adjustMarginTopWithParentHeight = function adjustMarginTopWithParentHeight(
-  parent,
-  child,
-  margin
-) {
-  const elementHeight = parent.offsetHeight;
-  if (margin.top) child.style.marginTop = `${margin.top * elementHeight}px`;
-  if (margin.bottom)
-    child.style.marginBottom = `${margin.bottom * elementHeight}px`;
-};
+const adjustMarginTopWithParentHeight =
+  function adjustMarginTopWithParentHeight(parent, child, margin) {
+    const elementHeight = parent.offsetHeight;
+    if (margin.top) child.style.marginTop = `${margin.top * elementHeight}px`;
+    if (margin.bottom)
+      child.style.marginBottom = `${margin.bottom * elementHeight}px`;
+  };
 
-const adjustPaddingTopWithParentHeight = function adjustPaddingTopWithParentHeight(
-  parent,
-  child,
-  padding
-) {
-  const elementHeight = parent.offsetHeight;
-  if (padding.top) child.style.paddingTop = `${padding.top * elementHeight}px`;
-  if (padding.bottom)
-    child.style.paddingBottom = `${padding.bottom * elementHeight}px`;
-};
+const adjustPaddingTopWithParentHeight =
+  function adjustPaddingTopWithParentHeight(parent, child, padding) {
+    const elementHeight = parent.offsetHeight;
+    if (padding.top)
+      child.style.paddingTop = `${padding.top * elementHeight}px`;
+    if (padding.bottom)
+      child.style.paddingBottom = `${padding.bottom * elementHeight}px`;
+  };
 
-const insertStylesheetWithOnloadListener = function insertStylesheetWithOnloadListener(
-  url
-) {
-  return new Promise(resolve => {
-    const style = document.createElement('style');
-    style.textContent = `@import "${url}"`;
-    document.head.appendChild(style);
-    const onload = setInterval(function() {
-      try {
-        style.sheet.cssRules;
-        clearInterval(onload);
-        resolve();
-      } catch (e) {
-        /*eslint-disable no-empty */
-        /*eslint-enable no-empty */
-      }
-    }, 10);
-  });
-};
+const insertStylesheetWithOnloadListener =
+  function insertStylesheetWithOnloadListener(url) {
+    return new Promise(resolve => {
+      const style = document.createElement('style');
+      style.textContent = `@import "${url}"`;
+      document.head.appendChild(style);
+      const onload = setInterval(function () {
+        try {
+          style.sheet.cssRules;
+          clearInterval(onload);
+          resolve();
+        } catch {
+          // stylesheet is not loaded yet
+        }
+      }, 10);
+    });
+  };
 
 const applyStylesToWidgetWithJS = function applyStylesToWidgetWithJS() {
   for (const widget of document.querySelectorAll('.widget-list[data-tab]')) {
@@ -479,15 +477,15 @@ const loadJSsync = function loadJSsync(urls) {
   const head = document.head || document.getElementsByTagName('head')[0];
   let currIndex = 0;
 
-  return new Promise(function(resolve) {
-    const next = function() {
+  return new Promise(function (resolve) {
+    const next = function () {
       const scr = document.createElement('script');
 
       scr.src = `${DEPS_BASE_URL}${urls[currIndex]}`;
       scr.async = false;
       currIndex = currIndex + 1;
 
-      scr.addEventListener('load', function() {
+      scr.addEventListener('load', function () {
         if (currIndex !== urls.length) {
           return next();
         }
@@ -523,11 +521,8 @@ const setFooterLinkHref = function setFooterLinkHref() {
 };
 
 const setFooterFontSize = function setFooterFontSize() {
-  document.querySelector(
-    '.widget-footer'
-  ).style.fontSize = document.querySelector('.widget').offsetHeight >= 400
-    ? '14px'
-    : '11px';
+  document.querySelector('.widget-footer').style.fontSize =
+    document.querySelector('.widget').offsetHeight >= 400 ? '14px' : '11px';
 };
 
 const toggleTab = function toggleTab({ target }) {
@@ -605,7 +600,6 @@ Promise.all([
   })
   .catch(err => {
     console.log(err);
-    document.querySelector(
-      '.widget'
-    ).innerHTML = `Es ist ein Fehler aufgetreten: ${err}`;
+    document.querySelector('.widget').innerHTML =
+      `Es ist ein Fehler aufgetreten: ${err}`;
   });
