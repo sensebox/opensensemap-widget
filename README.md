@@ -25,6 +25,8 @@ Replace the `YOUR-SENSEBOX-OD` in the `src` attribute with the senseBox Id from 
 ```
 You can play around with the `height` and `width` attributes.
 
+The widget is shown in German or English, depending on the browser language of the visitor. Other languages fall back to English; translations can be added in [app/i18n.js](app/i18n.js).
+
 ## Example
 [https://sensebox.de/opensensemap-widget/](https://sensebox.de/opensensemap-widget/)
 
